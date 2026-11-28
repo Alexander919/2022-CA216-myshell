@@ -64,7 +64,7 @@ typedef struct token Token ;
 void token_printer(void *elem)
 {
   Token *token = elem;
-  printf("[%s]\n", token->name);
+  printf("name=[%s], length=%d, position=%d, type=%d\n", token->name, token->length, token->position, token->type);
 }
 
 static enum token_type match_operator(const char *input)
@@ -83,6 +83,7 @@ Darray *tokenize(const char *input_string)
   int i;
   int ct_len = 0;
   int start = 0;
+  enum lexer_state ls = normal_e;
 
   Darray *tokens = darray_create();
 
@@ -90,7 +91,7 @@ Darray *tokenize(const char *input_string)
     char ch = input_string[i];
     int end = is_end(ch);
 
-    if(end || is_whitespace(ch)) {
+    if(end || (is_whitespace(ch) && ls == normal_e)) {
       if(ct_len != 0) {
         enum token_type type;
         char *current_token_value = xmalloc(max_data, sizeof(char));
@@ -103,17 +104,33 @@ Darray *tokenize(const char *input_string)
         token->name = current_token_value;
         token->type = type;
         token->length = ct_len;
-        token->position = i;
+        token->position = start;
 
         darray_push(tokens, token);
 
-        ct_len = 0;
+        ct_len = 0; /* reset current token length */
       }
       if(end) break;
     }
     else {
-      if(ct_len == 0) start = i;
-      ct_len++;
+      if(ct_len == 0) start = i; /* start index of the token */
+
+      /* change mode if input is quoted */
+      if(is_quote(ch)) {
+        switch(ls) {
+          case normal_e:
+            ls = ch == '\'' ? single_quoted_e : double_quoted_e;
+            break;
+          case single_quoted_e:
+            if(ch == '\'') ls = normal_e;
+            break;
+          case double_quoted_e:
+            if(ch == '\"') ls = normal_e;
+            break;
+        }
+      }
+
+      ct_len++; /* increment current token length */
     }
   }
 
@@ -141,12 +158,21 @@ int main(void)
 {
   Darray *arr1 = tokenize("   echo    xhello   ");
   Darray *arr2 = tokenize("echo || hello > test.txt &");
+  Darray *arr3 = tokenize("echo \"hello world\" > output.txt");
+  Darray *arr4 = tokenize("echo hello'$USER'\"$HOME\"world");
+  Darray *arr5 = tokenize("echo \"it's fine\"");
 
   darray_print(arr1, token_printer);
   darray_print(arr2, token_printer);
+  darray_print(arr3, token_printer);
+  darray_print(arr4, token_printer);
+  darray_print(arr5, token_printer);
 
   darray_destroy(arr1, token_cleaner);
   darray_destroy(arr2, token_cleaner);
+  darray_destroy(arr3, token_cleaner);
+  darray_destroy(arr4, token_cleaner);
+  darray_destroy(arr5, token_cleaner);
 
   return 0;
 }

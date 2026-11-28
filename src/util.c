@@ -52,3 +52,13 @@ char *strncpy2(char *dest, const char *src, size_t n)
 
     return dest;
 }
+
+int is_quote(char ch)
+{
+  return ch == '\'' || ch == '\"';
+}
+
+int is_escape(char ch)
+{
+  return ch == '\\';
+}

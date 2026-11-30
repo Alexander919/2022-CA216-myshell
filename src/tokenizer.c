@@ -13,6 +13,7 @@
 
  hello'$USER'"$HOME"world - is a single word
  */
+
 /* token type enum, starts with 0 */
 enum token_type {
   word_e              = 0,
@@ -61,7 +62,7 @@ struct token {
 typedef struct token Token ;
 
 /* darray_print callback */
-void token_printer(void *elem)
+static void token_printer(void *elem)
 {
   Token *token = elem;
   printf("name=[%s], length=%d, position=%d, type=%d\n", token->name, token->length, token->position, token->type);
@@ -78,6 +79,42 @@ static enum token_type match_operator(const char *input)
   return word_e; /* no match */
 }
 
+/* callback for darray_destroy */
+static void token_cleaner(void *data)
+{
+  Token *token = data;
+  free(token->name);
+  free(token);
+}
+
+static void push_token(Darray *tokens, const char *input, int start, int length)
+{
+  char *value = xmalloc(max_data, sizeof(char));
+  Token *token = xmalloc(1, sizeof(struct token));
+
+  strncpy2(value, input + start, length);
+
+  token->name = value;
+  token->type = match_operator(value);
+  token->length = length;
+  token->position = start;
+
+  darray_push(tokens, token);
+}
+
+/* Called only for quote characters. */
+static enum lexer_state quote_state(enum lexer_state state, char ch)
+{
+  if (state == normal_e)
+    return ch == '\'' ? single_quoted_e : double_quoted_e;
+
+  if ((state == single_quoted_e && ch == '\'') ||
+      (state == double_quoted_e && ch == '"'))
+    return normal_e;
+
+  return state;
+}
+
 Darray *tokenize(const char *input_string)
 {
   int i;
@@ -91,22 +128,26 @@ Darray *tokenize(const char *input_string)
     char ch = input_string[i];
     int end = is_end(ch);
 
+    if (ch == '\\' && ls != single_quoted_e) { /* backslash has no special behaviour inside single quotes */
+      char next = input_string[i + 1];
+
+      if (is_end(next)) {
+        darray_destroy(tokens, token_cleaner);
+        return NULL; /* incomplete input for this one-line tokenizer. */
+      }
+
+      if (ls == normal_e || strchr("\"\\", next) != NULL) {
+        if (ct_len == 0) start = i;
+
+        ct_len += 2;
+        i++;       /* skip the escaped character. */
+        continue;  /* the for loop advances to the character after it. */
+      }
+    }
+
     if(end || (is_whitespace(ch) && ls == normal_e)) {
       if(ct_len != 0) {
-        enum token_type type;
-        char *current_token_value = xmalloc(max_data, sizeof(char));
-        Token *token = xmalloc(1, sizeof(struct token));
-
-        strncpy2(current_token_value, input_string + start, ct_len);
-
-        type = match_operator(current_token_value);
-
-        token->name = current_token_value;
-        token->type = type;
-        token->length = ct_len;
-        token->position = start;
-
-        darray_push(tokens, token);
+        push_token(tokens, input_string, start, ct_len);
 
         ct_len = 0; /* reset current token length */
       }
@@ -114,21 +155,8 @@ Darray *tokenize(const char *input_string)
     }
     else {
       if(ct_len == 0) start = i; /* start index of the token */
-
       /* change mode if input is quoted */
-      if(is_quote(ch)) {
-        switch(ls) {
-          case normal_e:
-            ls = ch == '\'' ? single_quoted_e : double_quoted_e;
-            break;
-          case single_quoted_e:
-            if(ch == '\'') ls = normal_e;
-            break;
-          case double_quoted_e:
-            if(ch == '\"') ls = normal_e;
-            break;
-        }
-      }
+      if(is_quote(ch)) ls = quote_state(ls, ch);
 
       ct_len++; /* increment current token length */
     }
@@ -146,13 +174,6 @@ void execute(void)
 {
 
 }
-/* callback for darray_destroy */
-void token_cleaner(void *data)
-{
-  Token *token = data;
-  free(token->name);
-  free(token);
-}
 
 int main(void)
 {
@@ -161,18 +182,21 @@ int main(void)
   Darray *arr3 = tokenize("echo \"hello world\" > output.txt");
   Darray *arr4 = tokenize("echo hello'$USER'\"$HOME\"world");
   Darray *arr5 = tokenize("echo \"it's fine\"");
+  Darray *arr6 = tokenize("echo\\ next");
 
   darray_print(arr1, token_printer);
   darray_print(arr2, token_printer);
   darray_print(arr3, token_printer);
   darray_print(arr4, token_printer);
   darray_print(arr5, token_printer);
+  darray_print(arr6, token_printer);
 
   darray_destroy(arr1, token_cleaner);
   darray_destroy(arr2, token_cleaner);
   darray_destroy(arr3, token_cleaner);
   darray_destroy(arr4, token_cleaner);
   darray_destroy(arr5, token_cleaner);
+  darray_destroy(arr6, token_cleaner);
 
   return 0;
 }

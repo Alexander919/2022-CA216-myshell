@@ -46,12 +46,19 @@ operators[] = {
   { ";" , 1, separator_e        }
 };
 
-enum lexer_state {
-  normal_e,
+enum quote_state {
+  unquoted_e,
   single_quoted_e,
   double_quoted_e
 };
 
+struct segment {
+  char *text;
+  size_t length;
+  enum quote_state state;
+};
+
+/* TODO: replace name with Darray of segments */
 struct token {
   char *name;
   enum token_type type;
@@ -103,14 +110,14 @@ static void push_token(Darray *tokens, const char *input, int start, int length)
 }
 
 /* Called only for quote characters. */
-static enum lexer_state quote_state(enum lexer_state state, char ch)
+static enum quote_state quote_state(enum quote_state state, char ch)
 {
-  if (state == normal_e)
+  if (state == unquoted_e)
     return ch == '\'' ? single_quoted_e : double_quoted_e;
 
   if ((state == single_quoted_e && ch == '\'') ||
       (state == double_quoted_e && ch == '"'))
-    return normal_e;
+    return unquoted_e;
 
   return state;
 }
@@ -120,7 +127,7 @@ Darray *tokenize(const char *input_string)
   int i;
   int ct_len = 0;
   int start = 0;
-  enum lexer_state ls = normal_e;
+  enum quote_state qs = unquoted_e;
 
   Darray *tokens = darray_create();
 
@@ -128,7 +135,7 @@ Darray *tokenize(const char *input_string)
     char ch = input_string[i];
     int end = is_end(ch);
 
-    if (ch == '\\' && ls != single_quoted_e) { /* backslash has no special behaviour inside single quotes */
+    if (ch == '\\' && qs != single_quoted_e) { /* backslash has no special behaviour inside single quotes */
       char next = input_string[i + 1];
 
       if (is_end(next)) {
@@ -136,7 +143,7 @@ Darray *tokenize(const char *input_string)
         return NULL; /* incomplete input for this one-line tokenizer. */
       }
 
-      if (ls == normal_e || strchr("\"\\", next) != NULL) {
+      if (qs == unquoted_e || strchr("\"\\", next) != NULL) {
         if (ct_len == 0) start = i;
 
         ct_len += 2;
@@ -145,7 +152,7 @@ Darray *tokenize(const char *input_string)
       }
     }
 
-    if(end || (is_whitespace(ch) && ls == normal_e)) {
+    if(end || (is_whitespace(ch) && qs == unquoted_e)) {
       if(ct_len != 0) {
         push_token(tokens, input_string, start, ct_len);
 
@@ -156,7 +163,7 @@ Darray *tokenize(const char *input_string)
     else {
       if(ct_len == 0) start = i; /* start index of the token */
       /* change mode if input is quoted */
-      if(is_quote(ch)) ls = quote_state(ls, ch);
+      if(is_quote(ch)) qs = quote_state(qs, ch);
 
       ct_len++; /* increment current token length */
     }

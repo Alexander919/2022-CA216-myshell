@@ -9,14 +9,12 @@ SRCS 				= src/main.c src/util.c src/darray.c
 OBJS 				= $(patsubst src/%.c,build/%.o,$(SRCS))
 
 TOK_TARGET 	= build/tok
-TOK_SRCS 		= src/tokenizer.c src/util.c src/darray.c
-# TOK_OBJS 		= $(TOK_SRCS:.c=.o)
-TOK_OBJS 		= $(patsubst src/%.c,build/%.o,$(TOK_SRCS))
+TOK_OBJS 		= build/tokenizer_test.o build/util.o build/darray.o
 
 LDFLAGS 		=
 LDLIBS 			=
 
-.PHONY: all tok clean run run_tok
+.PHONY: all tok clean run runtok
 
 all: $(TARGET)
 
@@ -33,6 +31,9 @@ $(TARGET): $(OBJS)
 
 $(TOK_TARGET): $(TOK_OBJS)
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+build/tokenizer_test.o: tests/tokenizer_test.c src/tokenizer.c include/util.h include/darray.h | build
+	$(CC) $(CFLAGS) $(CPPFLAGS) -c $< -o $@
 
 build/%.o: src/%.c | build
 	$(CC) $(CFLAGS) $(CPPFLAGS) -c $< -o $@

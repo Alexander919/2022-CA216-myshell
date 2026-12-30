@@ -1,10 +1,10 @@
 #include "util.h"
 #include "darray.h"
-#include <stdio.h>
+
 #include <stdlib.h>
 #include <string.h>
 /* $ ~ are handled later, at parser stage as word expansion */
-/* need to recognize \ "" and '' */
+
 /*
  Character	Name	                Purpose
  \	        Backslash	            Escapes the next character (with some exceptions)
@@ -58,9 +58,8 @@ struct segment {
   enum quote_state state;
 };
 
-/* TODO: replace name with Darray of segments */
 struct token {
-  char *name;
+  Darray *segments;
   enum token_type type;
   int position;
   int length;
@@ -68,12 +67,6 @@ struct token {
 
 typedef struct token Token ;
 
-/* darray_print callback */
-static void token_printer(void *elem)
-{
-  Token *token = elem;
-  printf("name=[%s], length=%d, position=%d, type=%d\n", token->name, token->length, token->position, token->type);
-}
 
 static enum token_type match_operator(const char *input)
 {
@@ -86,30 +79,50 @@ static enum token_type match_operator(const char *input)
   return word_e; /* no match */
 }
 
-/* callback for darray_destroy */
+static void segment_cleaner(void *data)
+{
+  struct segment *segment = data;
+  free(segment->text);
+  free(segment);
+}
+
 static void token_cleaner(void *data)
 {
   Token *token = data;
-  free(token->name);
+  darray_destroy(token->segments, segment_cleaner);
   free(token);
 }
 
-static void push_token(Darray *tokens, const char *input, int start, int length)
+static void push_segment(Darray *segments, const char *text, size_t length,
+                         enum quote_state state)
 {
-  char *value = xmalloc(max_data, sizeof(char));
+  struct segment *segment;
+
+  /* Empty quotes contribute an argument; gaps between quotes do not. */
+  if(length == 0 && state == unquoted_e) return;
+
+  segment = xmalloc(1, sizeof(struct segment));
+  segment->text = xmalloc(length + 1, sizeof(char));
+  strncpy2(segment->text, text, length);
+  segment->length = length;
+  segment->state = state;
+  darray_push(segments, segment);
+}
+
+static void push_token(Darray *tokens, const char *input, int start, int length,
+                       Darray *segments)
+{
   Token *token = xmalloc(1, sizeof(struct token));
 
-  strncpy2(value, input + start, length);
-
-  token->name = value;
-  token->type = match_operator(value);
+  token->segments = segments;
+  token->type = match_operator(input + start);
   token->length = length;
   token->position = start;
 
   darray_push(tokens, token);
 }
 
-/* Called only for quote characters. */
+/* called only for quote characters. */
 static enum quote_state quote_state(enum quote_state state, char ch)
 {
   if (state == unquoted_e)
@@ -125,85 +138,57 @@ static enum quote_state quote_state(enum quote_state state, char ch)
 Darray *tokenize(const char *input_string)
 {
   int i;
-  int ct_len = 0;
   int start = 0;
+  int segment_start = 0;
   enum quote_state qs = unquoted_e;
 
   Darray *tokens = darray_create();
+  Darray *segments = NULL;
 
   for(i = 0; ; i++) {
     char ch = input_string[i];
     int end = is_end(ch);
 
-    if (ch == '\\' && qs != single_quoted_e) { /* backslash has no special behaviour inside single quotes */
+    if(end || (is_whitespace(ch) && qs == unquoted_e)) {
+      if(qs != unquoted_e) break; /* Unclosed quote at end of input. */
+      if(segments != NULL) {
+        push_segment(segments, input_string + segment_start, i - segment_start, qs);
+        push_token(tokens, input_string, start, i - start, segments);
+        segments = NULL;
+      }
+      if(end) return tokens;
+      continue;
+    }
+
+    if(segments == NULL) {
+      segments = darray_create();
+      start = i;
+      segment_start = i;
+    }
+
+    if(ch == '\\' && qs != single_quoted_e) {
       char next = input_string[i + 1];
 
-      if (is_end(next)) {
-        darray_destroy(tokens, token_cleaner);
-        return NULL; /* incomplete input for this one-line tokenizer. */
-      }
+      if(is_end(next)) break;
 
-      if (qs == unquoted_e || strchr("\"\\", next) != NULL) {
-        if (ct_len == 0) start = i;
-
-        ct_len += 2;
-        i++;       /* skip the escaped character. */
-        continue;  /* the for loop advances to the character after it. */
+      /* Skip escaped delimiters but keep the backslash for word expansion. */
+      if(qs == unquoted_e ||
+         (qs == double_quoted_e && strchr("\"\\", next) != NULL)) {
+        i++;
       }
     }
-
-    if(end || (is_whitespace(ch) && qs == unquoted_e)) {
-      if(ct_len != 0) {
-        push_token(tokens, input_string, start, ct_len);
-
-        ct_len = 0; /* reset current token length */
+    else if(is_quote(ch)) {
+      enum quote_state new_qs = quote_state(qs, ch);
+      if(new_qs != qs) {
+        push_segment(segments, input_string + segment_start, i - segment_start, qs);
+        segment_start = i + 1;
+        qs = new_qs;
       }
-      if(end) break;
-    }
-    else {
-      if(ct_len == 0) start = i; /* start index of the token */
-      /* change mode if input is quoted */
-      if(is_quote(ch)) qs = quote_state(qs, ch);
-
-      ct_len++; /* increment current token length */
     }
   }
 
-  return tokens;
-}
-
-void parse(void)
-{
-
-}
-
-void execute(void)
-{
-
-}
-
-int main(void)
-{
-  Darray *arr1 = tokenize("   echo    xhello   ");
-  Darray *arr2 = tokenize("echo || hello > test.txt &");
-  Darray *arr3 = tokenize("echo \"hello world\" > output.txt");
-  Darray *arr4 = tokenize("echo hello'$USER'\"$HOME\"world");
-  Darray *arr5 = tokenize("echo \"it's fine\"");
-  Darray *arr6 = tokenize("echo\\ next");
-
-  darray_print(arr1, token_printer);
-  darray_print(arr2, token_printer);
-  darray_print(arr3, token_printer);
-  darray_print(arr4, token_printer);
-  darray_print(arr5, token_printer);
-  darray_print(arr6, token_printer);
-
-  darray_destroy(arr1, token_cleaner);
-  darray_destroy(arr2, token_cleaner);
-  darray_destroy(arr3, token_cleaner);
-  darray_destroy(arr4, token_cleaner);
-  darray_destroy(arr5, token_cleaner);
-  darray_destroy(arr6, token_cleaner);
-
-  return 0;
+  /* Incomplete input: the current segments have no owning token yet. */
+  darray_destroy(segments, segment_cleaner);
+  darray_destroy(tokens, token_cleaner);
+  return NULL;
 }
